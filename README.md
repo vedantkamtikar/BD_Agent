@@ -1,21 +1,37 @@
 # B2B Lead-Generation & CSR Outreach Agentic Pipeline
 
-An intelligent, autonomous B2B and CSR lead-generation pipeline powered by **LangGraph**, **Gemini API** (for reasoning & structured parsing), **Serper.dev** (Google Search grounding), **Pydantic (v2)**, **SQLAlchemy**, and **Gmail API**.
+An autonomous B2B and CSR lead-generation pipeline powered by **LangGraph**, **Google Gemini**, **Serper.dev**, **Pydantic (v2)**, **SQLAlchemy**, **FastAPI**, **Google Sheets API**, and **Gmail API**.
 
-The agent automates end-to-end prospecting: discovering companies matching niche/location/revenue filters, identifying CSR & foundation initiatives, finding verified executive contacts & emails, drafting personalized partnership outreach emails with meeting requests, and syncing leads to Google Sheets, local CSV, and PostgreSQL / SQLite databases.
+The agent automates end-to-end prospecting: discovering companies matching niche, location, and revenue filters; identifying executive contacts (`CEO > MD > CHRO`); hunting and verifying business emails; drafting personalized NGO CSR partnership outreach emails; syncing drafts to Gmail; and persisting leads to PostgreSQL/SQLite and Google Sheets (or local CSV).
 
 ---
 
 ## 🛠️ Tech Stack & Key Capabilities
 
-- **LangGraph**: Orchestrates the multi-step state graph with dynamic reducers, checkpoint memory, and conditional routing.
-- **Gemini API**: Generates structured Pydantic extractions, company intelligence, and context-aware outreach emails tailored for NGO/CSR partnerships.
-- **Serper.dev API**: Fast, reliable Google Search API used for company discovery, executive contact hunting, and deep CSR foundation enrichment.
-- **SQLAlchemy & Database Layer**: Supports both **PostgreSQL** (e.g. on Render/Railway) and local **SQLite** (`leads.db`) with dynamic failover and automatic column migrations.
-- **Pydantic (v2)**: Strict schema validation across `Company`, `Contact`, `EmailDraft`, and `LeadState` models.
-- **Gmail API (OAuth2)**: Automatically creates drafts in your connected Gmail account ready for review and sending.
-- **Google Sheets API**: Appends new leads in real-time to your Google Spreadsheet with local CSV (`leads_log.csv`) fallback.
-- **FastAPI & Modern Web Dashboard**: Real-time interactive UI with live streaming logs, campaign management, lead exports, and progress tracking.
+- **LangGraph**: Orchestrates the multi-step `StateGraph` (`LeadState`) with `operator.add` reducers, `MemorySaver` checkpointing, and conditional routing (`should_draft`).
+- **Google Gemini (`langchain-google-genai`)**: Performs structured Pydantic extraction (`CompanyList`, `ContactList`, `EmailDraft`) and personalized outreach copywriting.
+- **Serper.dev API**: Google Search API used for company discovery, revenue research, LinkedIn executive discovery, and email hunting/pattern verification.
+- **SQLAlchemy Database Layer**: Supports **PostgreSQL** (with Render internal `dpg-*` hostname auto-resolution and `psycopg`/`psycopg2` driver fallback) and local **SQLite** (`leads.db`) fallback, plus automatic column migrations.
+- **Pydantic (v2)**: Strict schema validation across `Company`, `Contact`, and `EmailDraft` models.
+- **Gmail API (OAuth2)**: Creates MIME drafts directly in the user's Gmail Drafts folder (`gmail.compose` scope).
+- **Google Sheets API**: Appends lead rows to `Sheet1` (supports Service Account or OAuth2) with automatic fallback to `leads_log.csv`.
+- **FastAPI & Web Console**: Interactive prospecting console (`PROSPECTING CONSOLE v2.5`) with live log polling, progress tracking, run history, email draft preview, and CSV download.
+
+---
+
+## 🔄 LangGraph Workflow
+
+```text
+[search_companies] ──▶ [get_contacts] ──▶ (should_draft?)
+                                              ├── yes (verified email & enabled) ──▶ [draft_emails] ──▶ [create_gmail_drafts] ──▶ END
+                                              └── no  ──▶ END
+```
+
+1. **`search_companies`**: Runs Serper web search (+ optional revenue search), parses structured `Company` records, and runs domain lookup fallback if missing.
+2. **`get_contacts`**: Searches LinkedIn snippets for CEO, MD, and CHRO contacts per company, filters non-person names, sorts by role priority (`CEO > MD > CHRO > Other`), and hunts/verifies emails (including `first.last` / `first_last` pattern synthesis).
+3. **`should_draft`**: Skips drafting if `draft_emails_enabled` is `false` or no contact has a verified email.
+4. **`draft_emails`**: Generates **one** personalized CSR outreach email per company for the highest-priority contact with a verified email.
+5. **`create_gmail_drafts`**: Syncs generated drafts to Gmail Drafts when `sync_gmail_drafts` is enabled.
 
 ---
 
@@ -24,25 +40,25 @@ The agent automates end-to-end prospecting: discovering companies matching niche
 ```text
 BD_Agent/
 ├── config.py              # Environment variable loading, validation & startup diagnostics
-├── models.py              # Pydantic schemas (Company, Contact, EmailDraft, LeadState)
-├── database.py            # SQLAlchemy models, Render PostgreSQL auto-repair & SQLite fallback
-├── graph.py               # LangGraph compiled pipeline (Nodes, Edges, State Checkpointer)
-├── main.py                # Command-line interface (CLI) with interactive & headless modes
-├── web_server.py          # FastAPI application serving UI, REST APIs & background task runners
-├── run_web.py             # Uvicorn entrypoint script with port & browser auto-launch logic
+├── models.py              # Pydantic schemas (Company, Contact, EmailDraft)
+├── database.py            # SQLAlchemy models (CampaignRun, LeadRow), Postgres/SQLite & migrations
+├── graph.py               # LangGraph LeadState, nodes, conditional edge & MemorySaver checkpointer
+├── main.py                # CLI runner with interactive & argument modes
+├── web_server.py          # FastAPI app, REST APIs, concurrency guard & background workflow runner
+├── run_web.py             # Uvicorn entrypoint with HOST/PORT config & browser auto-launch
 ├── services/
-│   ├── gemini.py          # Grounded company discovery, CSR enrichment, contact hunt & email drafting
-│   ├── serper.py          # Serper.dev Google Search service wrapper
-│   ├── gmail.py           # Gmail OAuth2 service for drafting outreach emails directly in Gmail
-│   └── google_sheets.py   # Google Sheets API client with local CSV backup
-├── static/                # Modern Web Dashboard frontend (HTML5, Vanilla CSS, Vanilla JS)
-│   ├── index.html         # Lead generation dashboard & campaign view
-│   ├── style.css          # Dark-mode styling, animations, responsive tables
-│   └── app.js             # Real-time state polling, log streams, search filter controls
-├── Dockerfile             # Production-ready Docker container configuration
-├── docker-compose.yml     # Local multi-container development configuration
-├── Procfile               # Cloud deployment process file (Render / Railway / Heroku)
-├── requirements.txt       # Production dependencies with pinned versions
+│   ├── gemini.py          # Company discovery, contact/email hunt & email drafting
+│   ├── serper.py          # Serper.dev search wrapper & regex email extraction/de-obfuscation
+│   ├── gmail.py           # Gmail OAuth2 service for creating outreach drafts
+│   └── google_sheets.py   # Google Sheets API logger with local CSV (leads_log.csv) fallback
+├── static/                # Web Console frontend (HTML5, CSS, Vanilla JS)
+│   ├── index.html         # Prospecting Console UI
+│   ├── style.css          # Dark/light theme styling & responsive layout
+│   └── app.js             # Polling, run history sidebar, lead table & draft modal
+├── Dockerfile             # Python 3.11-slim container image
+├── docker-compose.yml     # Local Docker Compose setup
+├── Procfile               # Process file for cloud deployment (web: python run_web.py)
+├── requirements.txt       # Python dependencies
 └── README.md              # Project documentation
 ```
 
@@ -50,23 +66,19 @@ BD_Agent/
 
 ## 🌟 Key Features
 
-### 1. 🤝 CSR (Corporate Social Responsibility) & NGO Outreach
-- **Targeted CSR Discovery**: Filter companies by specific CSR focus areas (e.g. *Education, Healthcare, Rural Development, Sustainability*).
-- **Per-Company CSR Deep Lookup**: Automatically queries company foundations (e.g. *Tata Trusts, Infosys Foundation, Persistent Foundation*) to extract real impact initiatives instead of generic placeholders.
-- **NGO Partnership Emails**: Generates customized outreach emails requesting a 10–15 minute introductory meeting to discuss joint social impact programs.
+### 1. 🤝 NGO Outreach Email Drafting
+- **Personalized Outreach**: Generates concise (<90 words) outreach emails in `formal`, `conversational`, or `bold` tones requesting a 10–15 minute introductory meeting.
 
-### 2. 🎯 Precision Targeting & Financial Filtering
-- **Revenue Bounds**: Filter companies by minimum and maximum annual revenue (e.g., `₹50 Cr`, `$10M`, `₹500 Cr`).
-- **HQ Location Enforcement**: Strictly filters out branch offices to target corporate headquarters and decision-making centers.
+### 2. 🎯 Precision Targeting & Filtering
+- **Revenue Bounds**: Filter companies by `min_revenue` and `max_revenue` (using employee count as a proxy when revenue data is unavailable).
+- **HQ Location Enforcement**: Targets companies headquartered in the specified location rather than branch offices.
 
-### 3. 🔍 Multi-Phase Contact & Verified Email Hunt
-- **Executive Discovery**: Prioritizes C-suite leadership (CEO > MD > CHRO > Director of CSR).
-- **Email Discovery**: Executes multi-pattern search and regex validation to find verified business emails, skipping generic mailboxes (`info@`, `support@`).
+### 3. 🔍 Executive Contact & Email Discovery
+- **Role Prioritization**: Targets `CEO > MD > CHRO` and enforces one outreach draft per company.
+- **Email Verification**: Extracts and de-obfuscates emails from search snippets, skips generic department inboxes (`info@`, `support@`, `sales@`, etc.), and verifies synthesized `first.last` / `first_last` patterns via live search.
 
-### 4. 🗄️ Resilient Cloud & Local Storage
-- **PostgreSQL on Render / Railway**: Seamlessly connects via `DATABASE_URL`.
-- **Render Host Auto-Resolution**: Automatically detects and repairs private Render hostnames (`dpg-...-a`) that fail cross-region DNS.
-- **Zero-Downtime SQLite Fallback**: If PostgreSQL is temporarily unreachable or unconfigured, the app falls back to `sqlite:///leads.db` automatically without crashing the server.
+### 4. 🗄️ Resilient Storage
+- **PostgreSQL & SQLite**: Connects to `DATABASE_URL` (auto-resolving Render internal `dpg-*` hostnames across regions and falling back between `psycopg` and `psycopg2`) or falls back automatically to `sqlite:///leads.db`.
 
 ---
 
@@ -103,18 +115,17 @@ copy .env.example .env
 cp .env.example .env
 ```
 
-Edit `.env` and fill in your keys:
+Edit `.env` and configure your variables:
 ```env
-# Required API Keys
+# Required (unless MOCK_LLM=true)
 GEMINI_API_KEY=your_gemini_api_key_here
 GEMINI_MODEL=gemini-1.5-flash
 SERPER_API_KEY=your_serper_api_key_here
 
-# Database Configuration (Defaults to SQLite if omitted)
+# Database (Defaults to sqlite:///leads.db if omitted)
 DATABASE_URL=sqlite:///leads.db
-# Or PostgreSQL: postgresql://user:password@host:5432/dbname
 
-# Google Sheets Logging (Optional)
+# Google Sheets Logging (Optional - falls back to leads_log.csv)
 GOOGLE_SHEET_ID=your_spreadsheet_id
 GOOGLE_APPLICATION_CREDENTIALS=service_account.json
 
@@ -122,7 +133,12 @@ GOOGLE_APPLICATION_CREDENTIALS=service_account.json
 GMAIL_CLIENT_SECRETS_FILE=client_secrets.json
 GMAIL_TOKEN_FILE=token.json
 
-# Simulation Mode (Set to true to test UI without consuming API credits)
+# LangSmith Tracing (Optional)
+LANGCHAIN_TRACING_V2=false
+LANGCHAIN_API_KEY=
+LANGCHAIN_PROJECT=b2b-lead-generation-agent
+
+# Simulation Mode (Set to true to test without Gemini/Serper/Gmail API calls)
 MOCK_LLM=false
 ```
 
@@ -130,21 +146,22 @@ MOCK_LLM=false
 
 ## 🚀 Running the Application
 
-### 1. Interactive Web Dashboard (Recommended)
+### 1. Web Console (Recommended)
 ```bash
 python run_web.py
 ```
-Open your browser at `http://localhost:8000` to launch new campaigns, view live execution logs, and export leads to CSV.
+Open `http://localhost:8000` (auto-launched locally unless `NO_BROWSER=true` or `RENDER` is set).
 
 ### 2. Command-Line Interface (CLI)
 - **Interactive Mode**:
   ```bash
   python main.py
   ```
-- **Automated / Headless Mode**:
+- **Automated / Argument Mode**:
   ```bash
-  python main.py --niche "Renewable Energy" --location "Mumbai" --limit 5 --csr-focus "Rural Electrification"
+  python main.py --niche "Renewable Energy" --location "Mumbai" --limit 5
   ```
+  *(Note: CLI defaults `--location` to `"United States"` and `--limit` to `3`; the Web Console defaults `location` to `"India"`.)*
 
 ### 3. Docker
 ```bash
@@ -153,9 +170,19 @@ docker compose up --build
 
 ---
 
-## ☁️ Deployment on Render
+## 🔌 Web API Endpoints
 
-This project is pre-configured for one-click deployment on **Render**:
+- `GET /` — Serves the Prospecting Console frontend ([static/index.html](static/index.html)).
+- `GET /health` — Health check returning `{"status": "ok", "timestamp": ...}`.
+- `POST /api/run` — Starts a background lead-gen campaign (`409 Conflict` if another run is active and <10 minutes old).
+- `GET /api/status/{thread_id}` — Returns run status, logs, progress percentage/detail, and `lead_rows`.
+- `GET /api/runs` — Lists the 50 most recent `CampaignRun` records.
+- `GET /api/leads` — Returns leads from the most recently completed run.
+- `GET /api/download` — Downloads `leads_log.csv`.
+
+---
+
+## ☁️ Deployment on Render
 
 1. **Create a Web Service**:
    - Connect your GitHub repository.
@@ -163,13 +190,7 @@ This project is pre-configured for one-click deployment on **Render**:
    - **Build Command**: `pip install -r requirements.txt`
    - **Start Command**: `python run_web.py`
 2. **Set Environment Variables**:
-   - `GEMINI_API_KEY` = your Gemini key
-   - `SERPER_API_KEY` = your Serper.dev key
-   - `DATABASE_URL` = your PostgreSQL connection string (use the **External Database URL** from your Render Postgres dashboard if services reside in different regions).
+   - `GEMINI_API_KEY` and `SERPER_API_KEY`
+   - `DATABASE_URL` (use the **External Database URL** from your Render Postgres dashboard if services are in different regions)
    - `PORT` = `10000`
-3. Deploy! The service will initialize the database tables and start listening on port 10000.
-
----
-
-## 📄 License
-This project is open-source and available under the [MIT License](LICENSE).
+   - *(Optional)* Mount `token.json` as a Secret File for headless Gmail Draft sync.

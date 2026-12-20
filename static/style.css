@@ -987,13 +987,12 @@ html, body {
 }
 
 /* COLUMN DEFINITIONS & ALIGNMENT */
-.col-company  { width: 20%; }
-.col-industry { width: 11%; }
-.col-csr      { width: 17%; }
-.col-contact  { width: 18%; }
-.col-linkedin { width: 11%; }
-.col-email    { width: 14%; }
-.col-action   { width: 9%; text-align: right; }
+.col-company  { width: 23%; }
+.col-industry { width: 14%; }
+.col-contact  { width: 21%; }
+.col-linkedin { width: 12%; }
+.col-email    { width: 18%; }
+.col-action   { width: 12%; text-align: right; }
 
 .leads-data-table th.col-action {
     text-align: right;

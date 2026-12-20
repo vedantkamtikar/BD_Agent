@@ -133,33 +133,24 @@ class GeminiService:
         )
 
     @retry(stop=stop_after_attempt(3), wait=wait_exponential(multiplier=2, min=3, max=15), reraise=True, before_sleep=before_sleep_log(logger, logging.WARNING))
-    def search_companies(self, niche: str, location: str, max_results: int = 5, min_revenue: str = "", max_revenue: str = "", csr_focus: str = "") -> List[Company]:
+    def search_companies(self, niche: str, location: str, max_results: int = 5, min_revenue: str = "", max_revenue: str = "") -> List[Company]:
         """
         Step 1 (Search): Searches for real companies in the target niche/location using Google search grounding,
-        optionally filtering by revenue range criteria and CSR (Corporate Social Responsibility) focus areas.
-        Step 2 (Parse): Converts the unstructured search output into a list of Company Pydantic models with CSR details.
+        optionally filtering by revenue range criteria.
+        Step 2 (Parse): Converts the unstructured search output into a list of Company Pydantic models.
         """
         rev_parts = []
         if min_revenue: rev_parts.append(f"Min: {min_revenue}")
         if max_revenue: rev_parts.append(f"Max: {max_revenue}")
         revenue_log_str = f" (Revenue Range: {', '.join(rev_parts)})" if rev_parts else ""
-        csr_log_str = f" (CSR Focus: {csr_focus})" if csr_focus else ""
 
         if config.MOCK_LLM:
-            print(f"[GeminiService] [MOCK MODE] Simulating company discovery for '{niche}' in '{location}'{revenue_log_str}{csr_log_str}...")
+            print(f"[GeminiService] [MOCK MODE] Simulating company discovery for '{niche}' in '{location}'{revenue_log_str}...")
             niche_slug = niche.replace(" ", "").lower()
             companies = []
-            mock_csr_themes = [
-                "Education & Digital Literacy in Rural Schools",
-                "Healthcare Access & Mobile Health Clinics",
-                "Renewable Energy & Water Conservation",
-                "Women Empowerment & Skill Development",
-                "Sustainable Agriculture & Community Forestry"
-            ]
             for i in range(1, max_results + 1):
                 name = f"Mock {niche.title()} Corp {i}"
                 domain = f"mock{niche_slug}{i}.com"
-                csr_theme = f"{csr_focus} Initiatives" if csr_focus else mock_csr_themes[(i - 1) % len(mock_csr_themes)]
                 companies.append(Company(
                     name=name,
                     domain=domain,
@@ -167,21 +158,19 @@ class GeminiService:
                     employee_count="500+",
                     headquarters=location,
                     estimated_revenue="₹50-100 Cr",
-                    csr_details=csr_theme,
                     source="Mock Local Generator"
                 ))
-            print(f"[GeminiService] [MOCK MODE] Generated {len(companies)} simulated companies with CSR details.")
+            print(f"[GeminiService] [MOCK MODE] Generated {len(companies)} simulated companies.")
             return companies
 
-        print(f"[GeminiService] Step A: Searching web for {max_results} '{niche}' companies headquartered in '{location}'{revenue_log_str}{csr_log_str}...")
+        print(f"[GeminiService] Step A: Searching web for {max_results} '{niche}' companies headquartered in '{location}'{revenue_log_str}...")
         
         query_rev = []
         if min_revenue: query_rev.append(f"minimum annual revenue {min_revenue}")
         if max_revenue: query_rev.append(f"maximum annual revenue {max_revenue}")
         revenue_term = f" {' '.join(query_rev)}" if query_rev else ""
-        csr_query_term = f" CSR corporate social responsibility {csr_focus}" if csr_focus else ""
 
-        search_query = f"{niche} companies headquartered in {location}{revenue_term}{csr_query_term} official website"
+        search_query = f"{niche} companies headquartered in {location}{revenue_term} official website"
         raw_markdown = self.serper.search(search_query, num_results=max_results * 3)
 
         # Phase 2: If revenue constraints are specified, run a dedicated revenue search
@@ -192,16 +181,7 @@ class GeminiService:
             revenue_markdown = self.serper.search(rev_search_query, num_results=max_results * 2)
             raw_markdown += "\n\n### Revenue & Financial Data (Supplementary Search)\n" + revenue_markdown
 
-        # Phase 3: Supplementary search for CSR focus or initiatives (always run to ensure CSR grounding)
-        if csr_focus:
-            csr_search_query = f"{niche} companies {location} CSR corporate social responsibility foundation {csr_focus}"
-        else:
-            csr_search_query = f"{niche} companies {location} CSR corporate social responsibility foundation initiatives"
-        print(f"[GeminiService] Step A3: Running dedicated CSR search: '{csr_search_query}'...")
-        csr_markdown = self.serper.search(csr_search_query, num_results=max_results * 2)
-        raw_markdown += "\n\n### CSR & Community Initiatives (Supplementary Search)\n" + csr_markdown
-
-        print("[GeminiService] Step B: Extracting structured company list with CSR details from search output...")
+        print("[GeminiService] Step B: Extracting structured company list from search output...")
         
         # Bind the CompanyList Pydantic schema to the parser LLM
         structured_llm = self.llm_parse.with_structured_output(CompanyList)
@@ -235,22 +215,10 @@ class GeminiService:
         else:
             revenue_instruction = ""
 
-        if csr_focus:
-            csr_instruction = (
-                f"\n\nCSR FOCUS DIRECTIVE\n"
-                f"Target / prioritize companies with active CSR (Corporate Social Responsibility) initiatives in '{csr_focus}'.\n"
-                f"In the 'csr_details' field, summarize the specific CSR programs, foundation activities, or impact areas discovered."
-            )
-        else:
-            csr_instruction = (
-                f"\n\nCSR DETAILS EXTRACTION\n"
-                f"In the 'csr_details' field, concisely summarize the company's notable CSR programs, foundation work, or community/sustainability initiatives (e.g. 'Education & Skill Building', 'Rural Healthcare & Sanitation', 'Renewable Energy & Afforestation'). If not found in search results, use 'N/A'."
-            )
-
         parse_prompt = ChatPromptTemplate.from_template(
             "You are an expert B2B market intelligence analyst. Parse the following live Google search results "
             "about companies in the '{niche}' sector HEADQUARTERED in '{location}' into a clean list of "
-            "exactly {max_results} structured company objects.{revenue_instruction}{csr_instruction}\n\n"
+            "exactly {max_results} structured company objects.{revenue_instruction}\n\n"
             "CRITICAL LOCATION CONSTRAINT: Only include companies whose corporate headquarters or registered office "
             "is located in or near '{location}'. Exclude companies merely operating in '{location}' but headquartered elsewhere.\n\n"
             "Web Search Results:\n{markdown}\n\n"
@@ -260,8 +228,7 @@ class GeminiService:
             "- industry: Primary business vertical\n"
             "- employee_count: Estimated number of employees (e.g. '500+', '1,000-5,000', '10,000+'). Use 'N/A' if unknown.\n"
             "- headquarters: City and state/region of headquarters (e.g. 'Pune, Maharashtra'). Use 'N/A' if unknown.\n"
-            "- estimated_revenue: Estimated annual revenue (e.g. '₹50 Cr', '$10M', '₹200-500 Cr'). Use 'N/A' if unknown.\n"
-            "- csr_details: Summary of company's CSR initiatives, foundation, or sustainability focus areas (e.g. 'Education & Vocational Training', 'Healthcare & Clean Water'). Use 'N/A' if unknown.\n\n"
+            "- estimated_revenue: Estimated annual revenue (e.g. '₹50 Cr', '$10M', '₹200-500 Cr'). Use 'N/A' if unknown.\n\n"
             "Only include real, currently active companies. Do not invent or fabricate entries."
         )
         
@@ -271,8 +238,7 @@ class GeminiService:
             "niche": niche,
             "location": location,
             "max_results": str(max_results),
-            "revenue_instruction": revenue_instruction,
-            "csr_instruction": csr_instruction
+            "revenue_instruction": revenue_instruction
         })
         
         # Normalize domains and deduplicate companies
@@ -307,47 +273,8 @@ class GeminiService:
                 except Exception as e:
                     print(f"[GeminiService] Domain lookup error for '{comp.name}': {e}")
 
-        # CSR enrichment fallback: for companies where CSR was not captured in the batch search snippets,
-        # run a targeted search for the company's dedicated CSR/foundation programs
-        for comp in unique_companies:
-            if not comp.csr_details or comp.csr_details.strip().upper() in ("", "N/A", "NONE", "UNKNOWN"):
-                comp.csr_details = self._enrich_company_csr(comp, csr_focus=csr_focus)
-            
         print(f"[GeminiService] Successfully discovered and structured {len(unique_companies)} unique companies.")
         return unique_companies
-
-    def _enrich_company_csr(self, company: Company, csr_focus: str = "") -> str:
-        """
-        Runs a targeted, dedicated search for a company's CSR/foundation initiatives
-        and extracts a concise summary of their social impact focus.
-        """
-        if not self.serper:
-            return company.csr_details or "N/A"
-        try:
-            focus_term = f" {csr_focus}" if csr_focus else ""
-            query = f'"{company.name}" CSR OR foundation OR "corporate social responsibility" initiatives{focus_term}'
-            print(f"[GeminiService] Performing dedicated CSR lookup for '{company.name}'...")
-            snippets = self.serper.search(query, num_results=3)
-            if snippets and len(snippets.strip()) > 40:
-                prompt = (
-                    f"You are a CSR intelligence analyst. Based on the following web search snippets for the company '{company.name}', "
-                    f"summarize their primary CSR (Corporate Social Responsibility) initiatives, foundation programs, or social impact areas in a single crisp phrase (5 to 15 words, e.g. 'Community empowerment, education, and rural healthcare initiatives'). "
-                    f"Do NOT include preambles, citations, or quotes. If no CSR or foundation initiatives are mentioned, respond with 'N/A'.\n\n"
-                    f"Search Snippets:\n{snippets}"
-                )
-                resp = self.llm_parse.invoke(prompt)
-                raw = resp.content
-                if isinstance(raw, list):
-                    text = "".join([p if isinstance(p, str) else p.get("text", "") for p in raw])
-                else:
-                    text = str(raw)
-                cleaned = text.strip().replace('"', '').replace("'", "").strip()
-                if cleaned and cleaned.upper() != "N/A" and len(cleaned) > 5:
-                    print(f"[GeminiService] Discovered CSR details for '{company.name}': {cleaned}")
-                    return cleaned
-        except Exception as err:
-            print(f"[GeminiService] Dedicated CSR lookup notice for '{company.name}': {err}")
-        return company.csr_details or "N/A"
 
     def _hunt_email_for_contact(
         self,
@@ -660,8 +587,9 @@ class GeminiService:
         }
         style_instruction = tone_styles.get(tone, tone_styles["formal"])
 
-        has_csr = bool(company.csr_details and company.csr_details not in ("N/A", "unknown", "None", ""))
-        csr_details_str = company.csr_details if has_csr else "social responsibility and community initiatives"
+        csr_details = getattr(company, "csr_details", None)
+        has_csr = bool(csr_details and csr_details not in ("N/A", "unknown", "None", ""))
+        csr_details_str = csr_details if has_csr else "social responsibility and community initiatives"
 
         if config.MOCK_LLM:
             print(f"[GeminiService] [MOCK MODE] Simulating CSR outreach email for '{contact.name}' at '{company.name}' (tone: {tone})...")
@@ -690,7 +618,7 @@ class GeminiService:
             valid_tokens = [t for t in tokens if len(re.sub(r'[^a-zA-Z]', '', t)) > 1]
             salutation_name = valid_tokens[0] if valid_tokens else contact.name.strip()
 
-        csr_context_prompt = f"Known Company CSR Initiatives: {company.csr_details}\n" if has_csr else ""
+        csr_context_prompt = f"Known Company CSR Initiatives: {csr_details}\n" if has_csr else ""
 
         email_prompt = (
             f"You are a professional outreach copywriter representing an NGO outreach program. Write a highly personalized, "
@@ -701,7 +629,7 @@ class GeminiService:
             f"Guidelines:\n"
             f"1. Context & Purpose: Outreach on behalf of an NGO outreach program to explore a Corporate Social Responsibility (CSR) partnership or collaboration with {company.name}.\n"
             f"2. CSR Relevance: Acknowledge {company.name}'s social responsibility commitment"
-            + (f" and specifically reference their initiatives in '{company.csr_details}'." if has_csr else ", connecting their values with impactful community development.")
+            + (f" and specifically reference their initiatives in '{csr_details}'." if has_csr else ", connecting their values with impactful community development.")
             + f"\n3. MANDATORY MEETING REQUEST: You MUST explicitly include a clear, courteous request to schedule a brief 10 to 15-minute introductory meeting or discussion next week to explore potential collaboration and mutual community impact.\n"
             f"4. Length & Brevity: Keep the body text concise and direct (under 90 words). Avoid generic fluff or long preambles.\n"
             f"5. Subject Line: Catchy, highly relevant, and professional. Specifically mention CSR partnership, community impact, or a brief discussion for {company.name}.\n"
